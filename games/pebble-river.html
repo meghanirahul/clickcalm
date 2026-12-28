@@ -1,0 +1,201 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Pebble river</title>
+<meta name="claude:search" content="A relaxing stone skipping toy on a cute riverbank. Pick up pebbles of different sizes with the mouse and flick them across the water. Weight, speed and angle decide how many times they bounce.">
+<style>
+:root{box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+html,body{margin:0;height:100%;overflow:hidden;background:#bfe6f5}
+canvas{display:block;width:100%;height:100%;touch-action:none;cursor:grab}
+div{position:fixed;top:calc(12px + env(safe-area-inset-top,0px));left:50%;translate:-50% 0;width:max-content;max-width:calc(100% - 48px);padding:10px 18px;border:3px solid #4a3f63;border-radius:22px;background:#fffdf8;color:#4a3f63;font:700 15px/1.5 ui-rounded,"Trebuchet MS",sans-serif;text-align:center;pointer-events:none}
+</style>
+</head>
+<body>
+<canvas aria-label="Riverbank with pebbles to skip"></canvas>
+<div role="status">Press a pebble, flick toward where you want it to go, and let go.</div>
+<script>
+{
+const c=document.querySelector('canvas'),x=c.getContext('2d'),msg=document.querySelector('div');
+const S=110,R=Math.random;
+let W,H,far,near,edge,cam=0,stones=[],rocks=[],holes=[],drops=[],rings=[],trail=[],held=null,flying=null,digs=0,swing=0,wait=0,best=0,t=0,mouse={x:0,y:0};
+const say=m=>msg.textContent=m;
+const radius=s=>11+(s.size-.055)*145;
+function make(bumpy){
+  const size=.055+.09*R();
+  return{size,bumpy,m:2600*Math.PI/4*size**3*.2,hue:R()*360|0,px:0,py:0,z:0,
+    pts:Array.from({length:8},(_,i)=>{const a=i*Math.PI/4,d=bumpy?.75+R()*.5:1;return[Math.cos(a)*d,Math.sin(a)*d*.65];})};
+}
+function home(s,hx,hy){
+  s.hx=Math.max(24,Math.min(edge-30,hx));s.hy=Math.max(far+45,Math.min(H-22,hy));
+  s.z=0;s.sunk=s.wet=false;s.n=0;
+}
+function release(n,px,py){
+  for(let i=0;i<n;i++){const s=make(R()<.33);home(s,px+(R()-.5)*200,far+45+R()*(H-far-70));s.px=px;s.py=py;stones.push(s);}
+}
+function resize(){
+  const d=devicePixelRatio||1;
+  W=c.clientWidth;H=c.clientHeight;c.width=W*d;c.height=H*d;x.setTransform(d,0,0,d,0,0);
+  far=H*.24;near=H*.9;edge=Math.max(180,W*.3);held=flying=null;cam=0;holes=[];
+  stones=[];
+  for(let i=0;i<9;i++){
+    const s=make(i%3===2);
+    home(s,edge*(.15+.7*((i%3)+R()*.6)/3),far+80+(H-far-130)*((Math.floor(i/3))+R()*.7)/3);
+    s.px=s.hx;s.py=s.hy;stones.push(s);
+  }
+  rocks=[.14,.48,.8].map(p=>({x:edge*p,y:far+18,r:30+R()*10,hits:0,pts:Array.from({length:11},(_,i)=>{const a=i*Math.PI*2/11,d=.75+R()*.5;return[Math.cos(a)*d,Math.min(.45,Math.sin(a)*d*.8)];})}));
+}
+addEventListener('resize',resize);resize();
+
+function bits(px,py,color){for(let i=0;i<14;i++)drops.push({x:px,y:py,vx:(R()-.5)*200,vy:-R()*220,land:py+10,c:color});}
+function splash(px,py,n){rings.push({x:px,y:py,r:5,a:1});for(let i=0;i<n;i++)drops.push({x:px,y:py,vx:(R()-.5)*150,vy:-40-R()*180,land:py+3,c:'#eafaff'});}
+function hit(mx,my){
+  swing=1;
+  const k=rocks.find(k=>Math.hypot(k.x-mx,k.y-my)<k.r*1.2);
+  if(k){
+    bits(mx,my,'#8d86a3');
+    if(++k.hits<3)return say(`Crack! ${3-k.hits} more.`);
+    rocks.splice(rocks.indexOf(k),1);release(4+(R()*3|0),k.x,k.y);say('The rock broke into pebbles.');
+  }else if(mx<edge&&my>far+40){
+    bits(mx,my,'#a8937a');holes.push({x:mx,y:my});holes=holes.slice(-9);
+    if(++digs%3)return say(`Digging... ${3-digs%3} more.`);
+    release(3+(R()*4|0),mx,my);say('You dug up pebbles!');
+  }
+}
+function move(e){
+  mouse={x:e.offsetX,y:e.offsetY};
+  if(!held)return;
+  held.px=mouse.x;held.py=mouse.y;
+  const now=performance.now();
+  trail.push({x:mouse.x,y:mouse.y,t:now});trail=trail.filter(p=>now-p.t<110);
+}
+c.onpointerdown=e=>{
+  if(flying||cam>5)return;
+  move(e);
+  if(!stones.length)return hit(mouse.x,mouse.y);
+  held=[...stones].reverse().find(s=>Math.hypot(s.px-mouse.x,s.py-mouse.y)<radius(s)+6);
+  if(!held)return;
+  c.setPointerCapture(e.pointerId);trail=[];move(e);
+  say(held.bumpy?'A bumpy stone: it bounces less and wobbles off line.':'A smooth pebble. Flick it fast toward the river.');
+};
+c.onpointermove=move;
+c.onpointerup=c.onpointercancel=()=>{
+  if(!held)return;
+  const s=held,now=performance.now();held=null;
+  const p=trail.filter(p=>now-p.t<130),a=p[0],b=p[p.length-1],dt=a?(b.t-a.t)/1000:0;
+  const gain=.0065/Math.sqrt(1+s.m/1.2);
+  let vx=dt>.01?(b.x-a.x)/dt*gain:0,vy=dt>.01?(b.y-a.y)/dt*gain:0,v=Math.hypot(vx,vy);
+  if(v<1.5)return home(s,s.px,s.py);
+  const cap=Math.min(1,18/v);
+  v*=cap;s.z=.45;s.n=0;s.wet=s.sunk=false;
+  const up=Math.atan2(-vy,Math.abs(vx))*180/Math.PI;
+  s.lob=up>35;
+  if(s.lob){
+    // high arc that always comes down in the river
+    s.vz=Math.max(3,Math.min(8,v*.7));
+    const T=(s.vz+Math.sqrt(s.vz*s.vz+2*9.81*s.z))/9.81;
+    s.py+=s.z*S;
+    s.vx=(Math.max(edge+70,s.px+Math.max(0,vx*cap)*S*.3)-s.px)/(S*T);
+    s.vy=(far+(near-far)*.4-s.py)/(S*T);
+  }else{
+    // small wrist wobble counts as straight; a clear sideways flick still angles
+    let a=Math.atan2(vy,vx);const d=Math.abs(a)*180/Math.PI;
+    if(vx>0&&d<25)a=Math.sign(a)*Math.max(0,d-12)*25/13*Math.PI/180;
+    s.vx=Math.cos(a)*v;s.vy=Math.sin(a)*v;s.vz=.9;s.py+=s.z*S;
+  }
+  flying=s;wait=0;say(`Thrown at ${v.toFixed(1)} m/s`);
+};
+function sink(s,why){
+  s.sunk=true;s.z=0;splash(s.px,s.py,16);best=Math.max(best,s.n);
+  say(`${why} ${s.n} skip${s.n===1?'':'s'}. Your most: ${best}`);
+}
+function step(s,dt){
+  if(s.sunk)return;
+  if(s.lob){
+    s.vz-=9.81*dt;s.px+=s.vx*S*dt;s.py+=s.vy*S*dt;s.z+=s.vz*dt;
+    if(s.z<=0){sink(s,'Thrown high: it dropped in and sank.');splash(s.px,s.py,24);}
+    return;
+  }
+  const v=Math.hypot(s.vx,s.vy),k=.5*1.2*.4*s.size*s.size*.3/s.m*v;
+  s.vx-=k*s.vx*dt;s.vy-=k*s.vy*dt;s.vz-=9.81*dt;
+  s.px+=s.vx*S*dt;s.py+=s.vy*S*dt;s.z+=s.vz*dt;
+  const over=s.px>edge&&s.py>far&&s.py<near;
+  if(over)s.wet=true;
+  else if(s.wet&&s.px>edge){
+    const top=s.py<=far;s.py=top?far+4:near-4;
+    return sink(s,`Sank at the ${top?'far':'near'} edge.`);
+  }
+  if(s.z>0)return;
+  s.z=0;
+  if(!over){flying=null;return home(s,s.px,s.py);}
+  const need=2.6*Math.sqrt(s.size/.065)*(s.bumpy?1.35:1);
+  if(v<need)return sink(s,'Plop!');
+  s.n++;splash(s.px,s.py,8);
+  const left=Math.sqrt(Math.max(0,v*v-(5+s.size*30)*(s.bumpy?2.4:1)))/v;
+  const turn=(R()-.5)*(s.bumpy?.3:0),cos=Math.cos(turn),sin=Math.sin(turn);
+  [s.vx,s.vy]=[(s.vx*cos-s.vy*sin)*left,(s.vx*sin+s.vy*cos)*left];
+  s.vz=Math.max(.5,-s.vz*(s.bumpy?.55:.72));
+  say(`${s.n} skip${s.n>1?'s':''}`);
+}
+function oval(px,py,rx,ry,color){x.fillStyle=color;x.beginPath();x.ellipse(px,py,rx,ry,0,0,7);x.fill();}
+function face(px,py,r){
+  oval(px-r*.35,py,r*.09,r*.11,'#4a3f63');oval(px+r*.35,py,r*.09,r*.11,'#4a3f63');
+  x.strokeStyle='#4a3f63';x.lineWidth=Math.max(1,r*.07);x.beginPath();x.arc(px,py+r*.1,r*.15,.3,2.8);x.stroke();
+}
+function pebble(s){
+  if(s.sunk)return;
+  const r=radius(s),y=s.py-s.z*S,P=s.pts.map(p=>[s.px+p[0]*r,y+p[1]*r]);
+  if(s===flying||s===held)oval(s.px,s===held?y+30:s.py,r*.9,r*.3,'#4a3f6333');
+  const mid=i=>[(P[i%8][0]+P[(i+1)%8][0])/2,(P[i%8][1]+P[(i+1)%8][1])/2];
+  x.beginPath();x.moveTo(...mid(7));P.forEach((p,i)=>x.quadraticCurveTo(...p,...mid(i)));x.closePath();
+  x.strokeStyle='#4a3f63';x.lineWidth=3;x.stroke();x.fillStyle=`hsl(${s.hue} ${s.bumpy?20:45}% 76%)`;x.fill();
+  face(s.px,y-r*.05,r*.7);
+}
+let last=performance.now();
+function frame(now){
+  const dt=Math.min(.033,(now-last)/1000);last=now;t+=dt;
+  if(flying){
+    for(let i=0;i<4&&flying;i++)step(flying,dt/4);
+    if(flying&&flying.sunk&&(wait+=dt)>1.5){
+      stones.splice(stones.indexOf(flying),1);flying=null;
+      if(!stones.length)say('All thrown! Break a big rock or dig the sand.');
+    }
+  }
+  cam+=((flying?Math.max(0,flying.px-W*.5):0)-cam)*(flying?.15:.07);
+  x.fillStyle='#bfe6f5';x.fillRect(0,0,W,H);
+  oval(W*.85,far*.45,30,30,'#ffe28a');face(W*.85,far*.45,28);
+  x.save();x.translate(-cam,0);
+  x.fillStyle='#a9dcb5';x.fillRect(cam,far-26,W,H);
+  x.fillStyle='#78c4dd';x.fillRect(cam,far,W,near-far);
+  x.strokeStyle='#d5f3fb';x.lineWidth=3;
+  for(let i=0;i<60;i++){
+    const wx=cam+((i*137-cam+t*14)%(W+80)+W+80)%(W+80)-40,wy=far+10+(i*53)%Math.max(20,near-far-20);
+    x.beginPath();x.moveTo(wx,wy);x.quadraticCurveTo(wx+10,wy+Math.sin(t*2+i)*4,wx+22,wy);x.stroke();
+  }
+  x.font='700 13px sans-serif';
+  for(let d=5;d<200;d+=5){const bx=edge+d*S;oval(bx,far+10,8,8,'#ff8fab');x.fillStyle='#4a3f63';x.fillText(d+' m',bx-12,far-8);}
+  x.fillStyle='#f3dcae';x.fillRect(Math.min(cam,0)-20,far-6,edge+20,H);
+  holes.forEach(h=>oval(h.x,h.y,22,9,'#c9ab7d'));
+  rocks.forEach(k=>{
+    x.fillStyle='#a9a3ba';x.strokeStyle='#4a3f63';x.lineWidth=4;x.beginPath();
+    k.pts.forEach(p=>x.lineTo(k.x+p[0]*k.r,k.y+p[1]*k.r));x.closePath();x.stroke();x.fill();
+    face(k.x,k.y,k.r*.55);
+    for(let i=0;i<k.hits*2;i++){x.beginPath();x.moveTo(k.x,k.y-k.r*.4);x.lineTo(k.x+Math.cos(i*2.4)*k.r*.8,k.y+Math.sin(i*2.4)*k.r*.4);x.stroke();}
+  });
+  stones.forEach(s=>{if(s!==held&&s!==flying){s.px+=(s.hx-s.px)*.15;s.py+=(s.hy-s.py)*.15;}});
+  [...stones].sort((a,b)=>(a===held||a===flying)-(b===held||b===flying)||a.py-b.py).forEach(pebble);
+  rings=rings.filter(g=>{g.r+=60*dt;g.a-=.7*dt;if(g.a<=0)return false;x.strokeStyle=`rgba(255,255,255,${g.a})`;x.lineWidth=2;x.beginPath();x.ellipse(g.x,g.y,g.r,g.r*.4,0,0,7);x.stroke();return true;});
+  drops=drops.filter(p=>{p.vy+=650*dt;p.x+=p.vx*dt;p.y+=p.vy*dt;oval(p.x,p.y,3,3,p.c);return p.y<p.land;});
+  x.restore();
+  const tool=!stones.length&&cam<5;
+  c.style.cursor=tool?'none':held?'grabbing':'grab';
+  swing*=.85;
+  if(tool){x.save();x.translate(mouse.x,mouse.y);x.rotate(.4-swing*1.3);x.fillStyle='#b5835a';x.fillRect(-4,-4,8,46);x.fillStyle='#4a3f63';x.fillRect(-20,-14,40,16);x.restore();}
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+}
+</script>
+</body>
+</html>

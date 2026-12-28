@@ -1,0 +1,261 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Quiet snow</title>
+<meta name="claude:search" content="A calm snow toy played with the mouse. Make wind, pour snow, scoop and toss drifts, and shake trees on a winter night. A relaxing stress relief game with no score, winning or losing.">
+<style>
+:root{box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+html,body{margin:0;height:100%;overflow:hidden;background:#14213d}
+canvas{display:block;width:100%;height:100%;touch-action:none;cursor:crosshair}
+p{position:fixed;left:0;right:0;top:env(safe-area-inset-top,0px);margin:0;padding:20px;text-align:center;font:italic 16px/1.6 Georgia,serif;color:#dbe6ff;pointer-events:none;transition:opacity 2s}
+p.gone{opacity:0}
+nav{position:fixed;right:12px;bottom:calc(12px + env(safe-area-inset-bottom,0px));display:flex;gap:8px}
+button{font:14px Georgia,serif;padding:8px 14px;border-radius:20px;border:2px solid #14213d;background:#fff;color:#14213d;cursor:pointer}
+button[aria-pressed=true]{background:#14213d;color:#fff}
+</style>
+</head>
+<body>
+<canvas aria-label="Interactive snow scene"></canvas>
+<p>Press on the snow and drag to roll a ball. Lift it onto another to build a snowman.<br>Flick to throw. Hold in the sky to pour snow. Brush a tree.</p>
+<nav><button data-m="roll" aria-pressed="true">Roll snowballs</button><button data-m="toss" aria-pressed="false">Toss drifts</button><button data-m="clear">Fresh start</button></nav>
+<script>
+const c=document.querySelector('canvas'),x=c.getContext('2d'),tip=document.querySelector('p');
+const S=4,R=Math.random;
+let W,H,ground=[],flakes=[],trees=[],wind=0,m={x:-999,y:-999,vx:0,down:false,dig:false},rate=2;
+
+function size(){
+  const d=devicePixelRatio||1;
+  W=c.clientWidth;H=c.clientHeight;c.width=W*d;c.height=H*d;x.setTransform(d,0,0,d,0,0);
+  const n=Math.ceil(W/S)+1,old=ground;
+  ground=Array.from({length:n},(_,i)=>old[i]??30+Math.sin(i/22)*12+Math.sin(i/7)*3);
+  trees=[.14,.24,.78,.9].map((p,i)=>({x:W*p,h:Math.min(H*.3,130+(i%2)*60),snow:1,sway:0}));
+}
+addEventListener('resize',size);size();
+
+function add(px,py,vx=0,vy=R()+.6,r=R()*2+1){
+  if(flakes.length<2200)flakes.push({x:px,y:py,vx,vy,r,p:R()*6});
+}
+for(let i=0;i<250;i++)add(R()*W,R()*H);
+
+const col=px=>Math.max(0,Math.min(ground.length-1,px/S|0));
+const surface=px=>H-ground[col(px)];
+
+c.onpointerdown=e=>{
+  c.setPointerCapture(e.pointerId);
+  m.x=e.offsetX;m.y=e.offsetY;m.vx=m.vy=0;m.down=true;
+  held=[...balls].reverse().find(b=>Math.hypot(b.x-m.x,b.y-m.y)<b.r)||null;
+  m.dig=!held&&m.y>surface(m.x)-25;
+  if(m.dig&&mode==='roll'){held={x:m.x,y:surface(m.x)-9,r:9,vx:0,vy:0,a:0};balls.push(held);m.dig=false;}
+  tip.classList.add('gone');
+};
+let balls=[],held=null,mode='roll';
+c.onpointerup=c.onpointercancel=()=>{
+  m.down=false;
+  if(held){
+    held.vx=Math.max(-22,Math.min(22,m.vx));held.vy=Math.max(-22,Math.min(22,m.vy));
+    if(held.r<12)balls.splice(balls.indexOf(held),1);
+    held=null;
+  }
+};
+document.querySelector('nav').onclick=e=>{
+  const v=e.target.dataset.m;if(!v)return;
+  if(v==='clear'){balls=[];ground.fill(30);return;}
+  mode=v;
+  document.querySelectorAll('[aria-pressed]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.m===v));
+};
+
+function dot(px,py,r,color){x.fillStyle=color;x.beginPath();x.arc(px,py,r,0,7);x.fill();}
+function line(color,w,...p){x.strokeStyle=color;x.lineWidth=w;x.lineCap='round';x.beginPath();x.moveTo(p[0],p[1]);for(let i=2;i<p.length;i+=2)x.lineTo(p[i],p[i+1]);x.stroke();}
+
+let T=0,shed=0,eddies=[];
+function air(px,py){
+  const a=px*.011+T*.7,b=py*.014-T*.5;
+  let u=wind*(1+.35*Math.sin(T*1.7+py*.004))+.5*Math.sin(a)*Math.cos(b);
+  let v=-.4*Math.cos(a)*Math.sin(b);
+  for(const e of eddies){
+    const dx=px-e.x,dy=py-e.y,q=dx*dx+dy*dy;
+    if(q<40000){const s=e.g/(q+400);u-=s*dy;v+=s*dx;}
+  }
+  const d=Math.hypot(px-m.x,py-m.y);
+  if(d<50){const s=1-d/50;u+=m.vx*s;v+=m.vy*s;}
+  return [u,v];
+}
+
+function burst(b){
+  for(let i=0;i<b.r*2;i++)add(b.x+(R()-.5)*b.r,b.y,b.vx*.3+(R()-.5)*9,-R()*7,R()*3+1.5);
+  balls.splice(balls.indexOf(b),1);
+}
+
+function physics(){
+  for(const b of [...balls]){
+    if(b===held)continue;
+    if(b.on){
+      if(balls.includes(b.on)&&b.on!==held){b.x=b.on.x+b.ox;b.y=b.on.y+b.oy;b.vx=b.on.vx;b.vy=b.on.vy;continue;}
+      b.on=null;
+    }
+    const [u,v]=air(b.x,b.y),rx=u-b.vx,ry=v-b.vy,k=Math.min(.2,.02*Math.hypot(rx,ry)/b.r);
+    b.vx+=k*rx;b.vy+=k*ry+.6;
+    b.x+=b.vx;b.y+=b.vy;b.a+=b.vx/b.r;
+    if(b.x<b.r||b.x>W-b.r){b.x=Math.max(b.r,Math.min(W-b.r,b.x));b.vx*=-.3;}
+    const floor=surface(b.x)-b.r*.9;
+    if(b.y>=floor){
+      const s=(surface(b.x+8)-surface(b.x-8))/16,l=Math.hypot(s,1),nx=s/l,ny=-1/l;
+      const vn=b.vx*nx+b.vy*ny;
+      if(vn<-17){burst(b);continue;}
+      if(vn<0){b.vx-=1.15*vn*nx;b.vy-=1.15*vn*ny;}
+      if(vn<-4)ground[col(b.x)]=Math.max(8,ground[col(b.x)]+vn);
+      let vt=(b.vx*-ny+b.vy*nx)*.975-.6*nx*2/7;
+      if(Math.abs(vt)<.2&&Math.abs(s)<.35)vt=0;
+      const n=b.vx*nx+b.vy*ny;
+      b.vx=n*nx-vt*ny;b.vy=n*ny+vt*nx;b.y=floor;
+    }
+  }
+  for(let i=0;i<balls.length;i++)for(let j=i+1;j<balls.length;j++){
+    let p=balls[i],q=balls[j];
+    if(p===held||q===held||p.on===q||q.on===p)continue;
+    if(p.y<q.y)[p,q]=[q,p];
+    const dx=q.x-p.x,dy=q.y-p.y,d=Math.hypot(dx,dy)||1,o=(p.r+q.r)*.9-d;
+    if(o<=0)continue;
+    const nx=dx/d,ny=dy/d,mp=p.r**3,mq=q.r**3,fp=mq/(mp+mq),fq=1-fp;
+    const rv=(q.vx-p.vx)*nx+(q.vy-p.vy)*ny;
+    if(rv<-7){p.on=q.on=null;}
+    if(rv>-7&&ny<-.8){q.on=p;q.ox=nx*(d+o);q.oy=ny*(d+o);continue;}
+    q.x+=nx*o*fq;q.y+=ny*o*fq;p.x-=nx*o*fp;p.y-=ny*o*fp;
+    if(rv<0){const J=-1.2*rv;q.vx+=J*fq*nx;q.vy+=J*fq*ny;p.vx-=J*fp*nx;p.vy-=J*fp*ny;}
+  }
+}
+
+function snowballs(){
+  if(held){
+    const floor=surface(m.x)-held.r;
+    if(m.y>floor-12){
+      const d=m.x-held.x;
+      held.r=Math.min(58,held.r+Math.abs(d)*.035);held.a+=d/held.r;
+      ground[col(m.x)]=Math.max(8,ground[col(m.x)]-Math.abs(d)*.1);
+    }
+    held.x=m.x;held.y=Math.min(m.y,surface(m.x)-held.r);held.on=null;
+  }
+  physics();
+  balls.forEach(b=>{
+    const {x:px,y:py,r}=b,above=balls.some(o=>o.on===b);
+    dot(px,py,r,'#c3d0ea');dot(px-r*.08,py-r*.1,r*.9,'#fff');
+    if(!b.on){dot(px+Math.cos(b.a)*r*.55,py+Math.sin(b.a)*r*.55,r*.09,'#d5def2');return;}
+    if(above){
+      line('#6b4a35',3,px-r*.8,py,px-r*1.7,py-r*.6);line('#6b4a35',3,px+r*.8,py,px+r*1.7,py-r*.6);
+      for(let i=-1;i<2;i++)dot(px,py+i*r*.35,r*.09,'#222');
+    }else{
+      dot(px-r*.3,py-r*.2,r*.1,'#222');dot(px+r*.3,py-r*.2,r*.1,'#222');
+      line('#f08a24',r*.18,px,py+r*.05,px+r*.6,py+r*.15);
+      for(let i=-2;i<3;i++)dot(px+i*r*.18,py+r*(.5-i*i*.03),r*.05,'#222');
+      line('#c8373f',r*.25,px-r*.7,py+r*.75,px,py+r*.95,px+r*.7,py+r*.75);
+    }
+  });
+}
+c.onpointermove=e=>{
+  m.vx=e.offsetX-m.x;if(Math.abs(m.vx)>80)m.vx=0;
+  m.vy=e.offsetY-m.y;
+  m.x=e.offsetX;m.y=e.offsetY;
+  wind=Math.max(-4,Math.min(4,wind+m.vx*.012));
+};
+c.onwheel=e=>rate=Math.max(0,Math.min(12,rate-Math.sign(e.deltaY)));
+c.ondblclick=()=>{
+  for(let i=0;i<ground.length;i+=2){
+    const h=ground[i];if(h<8)continue;
+    add(i*S,H-h,(R()-.5)*3,-R()*7-2);ground[i]-=Math.min(h-6,h*.5);
+  }
+  trees.forEach(shake);
+};
+
+function shake(t){
+  t.sway=1;
+  for(let i=0;i<t.snow*6;i++)add(t.x+(R()-.5)*t.h*.4,H-t.h*R()-20,(R()-.5)*2,R());
+  t.snow*=.8;
+}
+
+function dig(){
+  for(let i=col(m.x-28);i<=col(m.x+28);i++){
+    const over=m.y-(H-ground[i]);
+    const reach=Math.sqrt(Math.max(0,28*28-(i*S-m.x)**2));
+    const cut=Math.min(ground[i]-6,reach-over);
+    if(cut>0){
+      ground[i]-=cut;
+      if(R()<.5)add(i*S,m.y-reach,m.vx*.25+(R()-.5)*3,-R()*4-1,R()*3+1.5);
+    }
+  }
+}
+
+function settle(){
+  for(let k=0;k<3;k++)for(let i=0;i<ground.length-1;i++){
+    const d=ground[i]-ground[i+1];
+    if(Math.abs(d)>3){const s=(d-Math.sign(d)*3)*.25;ground[i]-=s;ground[i+1]+=s;}
+  }
+}
+
+function tree(t){
+  const base=H-20;
+  t.sway*=.96;t.snow=Math.min(1,t.snow+.0007);
+  const s=Math.sin(Date.now()/90)*t.sway*7;
+  for(let i=0;i<4;i++){
+    const y=base-t.h+i*t.h*.22,w=t.h*(.13+i*.07),o=s*(1-i/4);
+    x.fillStyle='#1f4a48';x.beginPath();x.moveTo(t.x+o,y);
+    x.lineTo(t.x+w+o,y+t.h*.34);x.lineTo(t.x-w+o,y+t.h*.34);x.fill();
+    x.strokeStyle=`rgba(238,244,255,${t.snow})`;x.lineWidth=5;x.lineJoin='round';
+    x.beginPath();x.moveTo(t.x-w*.45+o,y+t.h*.16);x.lineTo(t.x+o,y+2);x.lineTo(t.x+w*.45+o,y+t.h*.16);x.stroke();
+  }
+}
+
+function frame(){
+  const g=x.createLinearGradient(0,0,0,H);
+  g.addColorStop(0,'#14213d');g.addColorStop(1,'#56649a');
+  x.fillStyle=g;x.fillRect(0,0,W,H);
+  x.fillStyle='#ffe9b8';x.beginPath();x.arc(W*.7,H*.2,34,0,7);x.fill();
+
+  wind*=.995;T+=1/60;
+  const sp=Math.min(30,Math.hypot(m.vx,m.vy));
+  if(sp>4&&T-shed>.06){
+    shed=T;const nx=-m.vy/sp*30,ny=m.vx/sp*30;
+    eddies.push({x:m.x-nx,y:m.y-ny,g:-11*sp},{x:m.x+nx,y:m.y+ny,g:11*sp});
+  }
+  eddies=eddies.slice(-24).filter(e=>{e.x+=wind*.5;e.g*=.975;return Math.abs(e.g)>6;});
+  for(let i=0;i<rate;i++)if(R()<.5)add(R()*(W+200)-100,-5);
+  if(m.down&&!held){
+    if(m.dig)dig();
+    else for(let i=0;i<7;i++)add(m.x+(R()-.5)*30,m.y+(R()-.5)*10,(R()-.5),R()*2+1,R()*2.5+1.5);
+  }
+  trees.forEach(t=>{
+    if(Math.abs(m.x-t.x)<t.h*.25&&m.y>H-t.h-20&&Math.abs(m.vx)>2&&t.sway<.3)shake(t);
+    tree(t);
+  });
+
+  x.fillStyle='#f2f6ff';x.beginPath();
+  flakes=flakes.filter(f=>{
+    f.p+=.05;
+    const [u,v]=air(f.x,f.y),rx=u+Math.sin(f.p)*.35-f.vx,ry=v-f.vy;
+    const vt=.7+f.r*.45,k=Math.min(.5,.05*Math.hypot(rx,ry)/(vt*vt));
+    f.vx+=k*rx;f.vy+=k*ry+.05;
+    f.x+=f.vx;f.y+=f.vy;
+    if(f.x<-100)f.x+=W+200;if(f.x>W+100)f.x-=W+200;
+    if(f.vy>0&&f.x>=0&&f.x<=W&&f.y>=surface(f.x)){
+      const i=col(f.x);
+      if(ground[i]<H*.55)ground[i]+=f.r*f.r*.2;
+      return false;
+    }
+    x.moveTo(f.x+f.r,f.y);x.arc(f.x,f.y,f.r,0,7);
+    return f.y<H+10;
+  });
+  x.fill();
+
+  settle();m.vx*=.8;m.vy*=.8;
+  x.fillStyle='#e6edfb';x.beginPath();x.moveTo(0,H);
+  ground.forEach((h,i)=>x.lineTo(i*S,H-h));
+  x.lineTo(W+S,H);x.fill();
+  snowballs();
+  requestAnimationFrame(frame);
+}
+frame();
+setTimeout(()=>tip.classList.add('gone'),12000);
+</script>
+</body>
+</html>

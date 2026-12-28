@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Monkey rope climb</title>
+<meta name="claude:search" content="A clicking game where you click fast to help a monkey climb a rope and run through a door. Each monkey is heavier and needs a quicker click rate, and the last one is very hard.">
+<style>
+:root{box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+html,body{margin:0;height:100%;overflow:hidden;background:#bde8f2}
+canvas{display:block;width:100%;height:100%;cursor:pointer;touch-action:none;user-select:none}
+</style>
+</head>
+<body>
+<canvas aria-label="Click to make the monkey climb the rope"></canvas>
+<script>
+{
+const c=document.querySelector('canvas'),x=c.getContext('2d');
+// need = click rate to aim for; hold = rate that only stops you sliding
+const LEVELS=[[5,2,3.5],[7,3,4.5],[9,4,5.5],[12,5,6.5],[15,6,7.5],[19,7,8.5],[25,8.5,10]];
+const GAIN=.03,INK='#3b2416';
+let W,H,level=0,h=0,v=0,state='climb',runX=0,clicks=[],lastClick=0,peak=0,hand=0,squash=0;
+function resize(){
+  const d=devicePixelRatio||1;
+  W=c.clientWidth;H=c.clientHeight;c.width=W*d;c.height=H*d;x.setTransform(d,0,0,d,0,0);
+}
+addEventListener('resize',resize);resize();
+
+c.onpointerdown=e=>{
+  if(!e.isTrusted)return;
+  const now=performance.now();
+  if(state==='win'){level=0;h=0;state='climb';peak=0;return;}
+  if(state!=='climb'||now-lastClick<45)return;
+  lastClick=now;clicks.push(now);
+  v+=GAIN;hand^=1;squash=1;
+};
+
+function oval(px,py,rx,ry,color){x.fillStyle=color;x.beginPath();x.ellipse(px,py,rx,ry,0,0,7);x.fill();}
+function limb(...p){x.strokeStyle=INK;x.lineWidth=p.shift();x.lineCap='round';x.beginPath();x.moveTo(p[0],p[1]);x.quadraticCurveTo(p[2],p[3],p[4],p[5]);x.stroke();}
+function text(t,px,py,size,align='center',color=INK){x.font=`800 ${size}px ui-rounded,"Trebuchet MS",sans-serif`;x.textAlign=align;x.fillStyle=color;x.fillText(t,px,py);}
+
+function monkey(px,py,s,running,t){
+  x.save();x.translate(px,py);x.scale(s*(1+squash*.12),s*(1-squash*.12));
+  const swing=running?Math.sin(t*18)*16:0;
+  limb(7,-14,14,-55,35,-38,-2);                     // tail
+  limb(10,-12,14,-22,30+swing,running?0:-16,38);     // legs
+  limb(10,12,14,24,30-swing,running?0:16,38);
+  const l=running?[-32,-4+swing]:[0,hand?-58:-40],r=running?[32,-4-swing]:[0,hand?-40:-58];
+  limb(9,-14,-6,-30,-30,...l);limb(9,14,-6,30,-30,...r);
+  oval(0,2,20+level,23,INK);oval(0,8,12+level*.7,14,'#e9bd8c');
+  oval(-22,-27,9,9,INK);oval(22,-27,9,9,INK);oval(-22,-27,5,5,'#e9bd8c');oval(22,-27,5,5,'#e9bd8c');
+  oval(0,-28,21,19,INK);oval(0,-24,15,13,'#e9bd8c');
+  oval(-6,-30,3,4,'#111');oval(6,-30,3,4,'#111');
+  x.strokeStyle='#111';x.lineWidth=2;x.beginPath();x.arc(0,-22,6,.2,2.9);x.stroke();
+  x.restore();
+}
+
+let last=performance.now();
+function frame(now){
+  const dt=Math.min(.033,(now-last)/1000);last=now;
+  const [kg,hold,need]=LEVELS[level];
+  clicks=clicks.filter(t=>now-t<1000);
+  const cps=clicks.length;peak=Math.max(peak,cps);
+  squash*=.8;
+  if(state==='climb'){
+    // each click is a jump that eases out; weight pulls down all the time
+    const jump=v*Math.min(1,dt*14);v-=jump;
+    h=Math.max(0,h+jump-(h>0?hold*GAIN*dt:0));
+    if(h>=1){h=1;v=0;state='run';runX=0;}
+  }else if(state==='run'){
+    runX+=dt*.8;
+    if(runX>=1){
+      if(level===LEVELS.length-1)state='win';
+      else{level++;h=0;runX=0;clicks=[];state='climb';}
+    }
+  }
+  const ground=H-60,ledge=Math.max(190,H*.27),rope=W*.4,door=W-60;
+  const s=(.8+level*.07)*Math.min(1,H/600);
+  x.fillStyle='#bde8f2';x.fillRect(0,0,W,H);
+  oval(W*.12,H*.85,W*.3,H*.2,'#9fd6a5');oval(W*.85,H*.9,W*.35,H*.22,'#8fcc98');
+  x.fillStyle='#7ab55c';x.fillRect(0,ground,W,60);
+  // ledge and door
+  x.fillStyle='#a9744f';x.fillRect(rope+30,ledge,W,18);
+  x.fillRect(rope-30,ledge-90,60,12);
+  x.fillStyle=INK;x.fillRect(door-30,ledge-84,60,84);
+  x.fillStyle=state==='run'?'#ffe9a8':'#c8873f';x.fillRect(door-24,ledge-78,48,78);
+  oval(door+12,ledge-40,4,4,INK);
+  // rope with knots
+  x.fillStyle='#c79a52';x.fillRect(rope-4,ledge-80,8,ground-ledge+80);
+  for(let y=ground-20;y>ledge-70;y-=34)oval(rope,y,7,5,'#a67c3d');
+
+  const bottom=ground-40*s,topY=ledge-40*s;
+  if(state==='climb')monkey(rope,bottom+(topY-bottom)*h-squash*8,s,false,now/1000);
+  else if(state==='run'&&runX<.9)monkey(rope+(door-rope)*(runX/.9),topY-Math.abs(Math.sin(now/90))*8,s,true,now/1000);
+
+  if(state==='win'){
+    text('All 7 monkeys escaped!',W/2,H*.5,28);
+    text('Click to play again',W/2,H*.5+34,17);
+  }else{
+    text(`Monkey ${level+1} of ${LEVELS.length}  •  ${kg} kg`,W/2,34,20);
+    const bw=Math.min(300,W-60),bx=(W-bw)/2,max=14;
+    x.fillStyle='#fff';x.fillRect(bx,50,bw,16);
+    x.fillStyle=cps>=need?'#3fae5a':cps>hold?'#f0a830':'#e0604c';x.fillRect(bx,50,bw*Math.min(1,cps/max),16);
+    x.fillStyle=INK;x.fillRect(bx+bw*need/max-2,44,4,28);
+    text(`${cps} clicks/s  •  aim for ${need}`,W/2,92,15);
+    text(`Best: ${peak}`,W/2,112,13);
+    if(h===0&&state==='climb')text('Click fast to climb. Stop and you slide.',W/2,H-24,15,'center','#fff');
+  }
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+}
+</script>
+</body>
+</html>
